@@ -4,9 +4,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, closing
 
 from fastapi import APIRouter, FastAPI, Request
+from mcp.server.auth.routes import create_auth_routes, create_protected_resource_routes
+from mcp.server.auth.settings import ClientRegistrationOptions
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from pydantic import AnyHttpUrl
+from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
 
+from app import mcp_server
 from app.ai.registry import make_provider_for
 from app.api.routes import router as api_router
+from app.auth import oauth
 from app.auth.middleware import auth_middleware
 from app.auth.routes import init_auth
 from app.auth.routes import router as auth_router
@@ -14,7 +22,7 @@ from app.auth.throttle import LoginThrottle
 from app.capture.routes import router as capture_router
 from app.capture.worker import Worker, reset_processing
 from app.compare.routes import router as compare_router
-from app.config import Settings
+from app.config import APP_NAME, Settings
 from app.db.connection import connect
 from app.db.migrate import migrate
 from app.db.timestamps import utcnow
@@ -31,6 +39,13 @@ def healthz(request: Request) -> dict[str, str]:
     with closing(connect(request.app.state.settings.db_path)) as conn:
         conn.execute("SELECT 1").fetchone()
     return {"status": "ok"}
+
+
+class MCPEndpoint:
+    """ASGI endpoint for /mcp (a class, so Starlette passes the raw ASGI call through)."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await scope["app"].state.mcp.handle_request(scope, receive, send)
 
 
 @asynccontextmanager
@@ -62,8 +77,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             clock=lambda: app.state.clock(),
         )
         app.state.worker.start()
+    # A manager runs once, and an app may start more than once (tests): a new one per start.
+    # Stateless JSON: each MCP request stands alone (no server-side sessions).
+    app.state.mcp = StreamableHTTPSessionManager(
+        app=mcp_server.mcp._mcp_server, stateless=True, json_response=True
+    )
     try:
-        yield
+        async with app.state.mcp.run():
+            yield
     finally:
         if app.state.worker is not None:
             app.state.worker.stop()
@@ -80,6 +101,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.password_set = False
     app.state.setup_token = None
     app.state.worker = None
+    mcp_server.use_settings(settings)
+    issuer = oauth.issuer_url(settings)
+    app.state.oauth = (
+        None if issuer is None else oauth.Provider(settings, lambda: app.state.clock())
+    )
     app.middleware("http")(auth_middleware)
     app.mount("/static", VersionedStaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(health)
@@ -90,4 +116,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(capture_router)
     app.include_router(review_router)
     app.include_router(compare_router)
+    app.router.routes.append(Route(oauth.MCP_PATH, MCPEndpoint()))
+    if issuer is not None:  # OAuth for agents needs https (see app.auth.oauth.issuer_url)
+        app.include_router(oauth.router)
+        app.router.routes += create_auth_routes(
+            app.state.oauth,
+            issuer,
+            client_registration_options=ClientRegistrationOptions(enabled=True),
+        )
+        app.router.routes += create_protected_resource_routes(
+            AnyHttpUrl(str(issuer).rstrip("/") + oauth.MCP_PATH), [issuer], resource_name=APP_NAME
+        )
     return app

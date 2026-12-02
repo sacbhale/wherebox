@@ -515,6 +515,33 @@ models before switching.
   keeps crashing the app is given up after 6 attempts. Timed-out calls are charged the
   estimate described above.
 
+## AI agents (MCP server)
+
+The app serves an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp` (streamable HTTP),
+so an AI agent (Claude Code, Claude Desktop, any MCP client with OAuth) can search and manage
+the inventory: search, add/edit/move/use up/delete/restore items, create/rename/move/delete
+locations, queue a text capture for the app's AI, and work the review queue.
+
+Agents sign in once with the household login, the standard MCP way (OAuth 2.1):
+
+```sh
+claude mcp add --transport http wherebox https://wherebox.example.com/mcp
+```
+
+Then run `/mcp` in Claude Code and choose wherebox → Authenticate. A browser opens on the
+usual Wherebox sign-in page (skipped if that browser is already signed in), then a page asking
+to allow the agent. After **Allow**, the agent holds a session like a browser's: it stays signed
+in while it is used, and expires after `SESSION_DAYS` without use. Once it expires, or after
+the password is changed with `set-password` (which signs out every browser and agent), the agent
+asks you to authenticate again. The password itself never goes into the agent's config.
+
+It needs an https `PUBLIC_BASE_URL` (or `http://localhost`): with plain HTTP on the LAN, `/mcp`
+answers 503. An agent that is signed in can do anything the household can, so only allow agents
+you started yourself.
+
+Locations are named by their short code (the one on the QR label). Text captures go through
+the running app's worker, budget and model like captures from the phone.
+
 ## Backups and restore
 
 ### What is backed up automatically

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Connect an AI agent · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Connect an AI agent</h1>
+{% if error %}
+<p class="error" role="alert">{{ error }}</p>
+{% else %}
+<p><strong>{{ client_name }}</strong> wants to search and change everything in this inventory:
+items, locations, captures and the review queue.</p>
+<p>It will return to <strong>{{ redirect_host }}</strong>. Only allow it if you just started
+this from your own AI agent.</p>
+<form method="post" action="/oauth/consent" class="stack">
+  <input type="hidden" name="request" value="{{ request_id }}">
+  <button type="submit" name="allow" value="yes">Allow</button>
+  <button type="submit" name="allow" value="no" class="secondary">Deny</button>
+</form>
+{% endif %}
+{% endblock %}

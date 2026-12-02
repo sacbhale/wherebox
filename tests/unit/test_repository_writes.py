@@ -16,6 +16,7 @@ ALLOWED = (
     "inventory/*.py",  # locations, items, categories, search, shortcode (not routes.py)
     "auth/passwords.py",
     "auth/sessions.py",
+    "auth/oauth.py",  # registered agents (OAuth clients)
     "capture/*.py",  # capture service, worker, apply, budget ledger (not routes.py)
     "compare/*.py",  # comparison cases, runs and results (not routes.py)
 )

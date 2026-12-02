@@ -39,6 +39,9 @@ docker compose exec app python -m app.cli check        # PRAGMA integrity_check
 docker compose exec app python -m app.cli export > wherebox-export.json
 ```
 
+AI agents can manage the inventory through the built-in MCP server; see
+[docs/operations.md](docs/operations.md#ai-agents-mcp-server).
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the locked

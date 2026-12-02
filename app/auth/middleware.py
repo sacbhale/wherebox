@@ -6,6 +6,9 @@
 - Unauthenticated: /api/* -> 401 JSON; htmx -> 401 + HX-Redirect; pages -> 303 to
   ``/login?next=<path+query>``. All Location headers are relative.
 - Authenticated: ``request.state.session`` holds the ``Session``.
+- ``/mcp`` (the AI-agent endpoint) takes no cookie: a Bearer access token from the OAuth login
+  (app/auth/oauth.py). The OAuth endpoints and /.well-known/* skip the origin check and the
+  session: agents call them directly, and the MCP SDK authenticates them.
 """
 
 from contextlib import closing
@@ -16,7 +19,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse,
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import RequestResponseEndpoint
 
-from app.auth import csrf, passwords, sessions
+from app.auth import csrf, oauth, passwords, sessions
 from app.config import Settings
 from app.db.connection import connect
 
@@ -70,7 +73,47 @@ def _authenticate(request: Request, token: str | None) -> tuple[bool, sessions.S
         )
 
 
+# The OAuth endpoints an agent calls itself (no browser, no Origin); the SDK authenticates them.
+OAUTH_PATHS = frozenset({"/authorize", "/token", "/register"})
+
+
+def bearer_token(request: Request) -> str | None:
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    return token.strip() or None if scheme.lower() == "bearer" else None
+
+
+def _load_bearer(request: Request, token: str) -> sessions.Session | None:
+    settings: Settings = request.app.state.settings
+    with closing(connect(settings.db_path)) as conn:
+        return sessions.load_session(conn, token, sessions.now(request), settings.session_days)
+
+
+async def mcp_auth(request: Request, call_next: RequestResponseEndpoint) -> Response:
+    """``/mcp``: a Bearer access token (a session, from the OAuth login in app.auth.oauth)."""
+    if request.app.state.oauth is None:
+        return JSONResponse(
+            {"detail": "the MCP endpoint needs an https PUBLIC_BASE_URL"}, status_code=503
+        )
+    # Agents send no Origin; a browser page must not reach this endpoint from another site.
+    if "origin" in request.headers and not csrf.origin_allowed(request):
+        return PlainTextResponse("Cross-origin request refused", status_code=403)
+    token = bearer_token(request)
+    if token is not None and await run_in_threadpool(_load_bearer, request, token) is not None:
+        return await call_next(request)
+    metadata = oauth.resource_metadata_url(request.app.state.settings)
+    return JSONResponse(
+        {"error": "invalid_token", "error_description": "sign in again"},
+        status_code=401,
+        headers={"WWW-Authenticate": f'Bearer resource_metadata="{metadata}"'},
+    )
+
+
 async def auth_middleware(request: Request, call_next: RequestResponseEndpoint) -> Response:
+    path = request.url.path
+    if path == oauth.MCP_PATH:
+        return await mcp_auth(request, call_next)
+    if path in OAUTH_PATHS or path.startswith("/.well-known/"):
+        return await call_next(request)
     if request.method in csrf.UNSAFE_METHODS and not csrf.origin_allowed(request):
         return PlainTextResponse("Cross-origin request refused", status_code=403)
     if is_allowlisted(request.url.path):

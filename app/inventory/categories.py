@@ -19,6 +19,12 @@ def list_all(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute("SELECT * FROM categories ORDER BY name COLLATE NOCASE").fetchall()
 
 
+def find(conn: sqlite3.Connection, name: str) -> int | None:
+    """The id of the category named ``name``, matched the way get_or_create matches."""
+    row = conn.execute("SELECT id FROM categories WHERE name = ?", (_clean(name),)).fetchone()
+    return row[0] if row else None
+
+
 def get_or_create(conn: sqlite3.Connection, name: str | None) -> int | None:
     """Category id for ``name`` (matched case-insensitively), creating it if needed.
     Blank -> None. Call inside write_tx()."""
